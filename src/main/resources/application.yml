@@ -1,0 +1,89 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+
+  # Users table (reactive driver)
+  r2dbc:
+    url: ${DB_URL:r2dbc:postgresql://localhost:5433/gateway}
+    username: ${DB_USER:gateway}
+    password: ${DB_PASSWORD:gateway}
+  sql:
+    init:
+      mode: always          # run schema.sql on startup
+
+  # Rate limit buckets
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6380}
+      timeout: 200ms
+
+  cloud:
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: 2000     # ms to open a connection to the shortener
+            response-timeout: 10s     # max wait for its response, then 504
+
+  jackson:
+    default-property-inclusion: non_null
+
+gateway:
+  shortener-uri: ${SHORTENER_URI:http://localhost:8081}
+
+  jwt:
+    # Dev default only. In any shared environment set JWT_SECRET to a long random value:
+    #   openssl rand -base64 48
+    secret: ${JWT_SECRET:dev-only-secret-change-me-0123456789abcdef}
+    issuer: url-shortener-gateway
+    ttl: 1h
+
+  rate-limit:
+    enabled: true
+    # First matching rule wins, so specific rules go above general ones.
+    # "capacity" = max burst; "refill-tokens per refill-period" = sustained rate.
+    rules:
+      - name: login              # brute-force protection
+        method: POST
+        path: /auth/login
+        key: IP
+        capacity: 5
+        refill-tokens: 5
+        refill-period: 1m        # 5 attempts, then 1 every 12 s
+      - name: register           # stop mass account creation
+        method: POST
+        path: /auth/register
+        key: IP
+        capacity: 5
+        refill-tokens: 5
+        refill-period: 1h
+      - name: create-link        # creating links is the abusable write
+        method: POST
+        path: /api/urls
+        key: USER
+        capacity: 20
+        refill-tokens: 20
+        refill-period: 1m
+      - name: api                # all other API calls (reads, stats, deletes)
+        path: /api/**
+        key: USER
+        capacity: 60
+        refill-tokens: 60
+        refill-period: 1m
+      - name: redirect           # public redirects: generous, per IP
+        method: GET
+        path: /*
+        key: IP
+        capacity: 100
+        refill-tokens: 100
+        refill-period: 10s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway   # /actuator/gateway/routes lists the routes (blocked by SecurityConfig unless opened)

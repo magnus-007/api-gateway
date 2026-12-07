@@ -1,0 +1,12 @@
+# Optional: publishes the gateway's dependencies on localhost so you can run the gateway itself
+# from your IDE or with `mvn spring-boot:run` (its defaults point at these ports).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d gateway-db gateway-redis shortener
+#   mvn spring-boot:run
+services:
+  gateway-db:
+    ports: ["5433:5432"]
+  gateway-redis:
+    ports: ["6380:6379"]
+  shortener:
+    ports: ["8081:8080"]

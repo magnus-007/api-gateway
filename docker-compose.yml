@@ -1,0 +1,110 @@
+# The whole system. Only the gateway publishes a port: clients can't reach the shortener directly.
+#
+#   client ──► gateway :8080 ──► shortener (internal)
+#                │                   │
+#           gateway-db          shortener-db
+#         gateway-redis        shortener-redis
+#
+# Each service owns its own database and Redis (no sharing), so either can change its storage
+# without breaking the other.
+
+services:
+
+  # ---------- gateway ----------
+  gateway:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      DB_URL: r2dbc:postgresql://gateway-db:5432/gateway
+      DB_USER: gateway
+      DB_PASSWORD: gateway
+      REDIS_HOST: gateway-redis
+      REDIS_PORT: 6379
+      SHORTENER_URI: http://shortener:8080
+      # Dev value. For anything shared: JWT_SECRET=$(openssl rand -base64 48) docker compose up
+      JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me-0123456789abcdef}
+    depends_on:
+      gateway-db: { condition: service_healthy }
+      gateway-redis: { condition: service_healthy }
+      shortener: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 3s
+      start_period: 30s
+      retries: 5
+
+  gateway-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: gateway
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: gateway
+    volumes:
+      - gateway-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gateway -d gateway"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  gateway-redis:
+    image: redis:7-alpine
+    # Rate limit buckets. No eviction (a full cache must not silently reset someone's limit);
+    # every bucket key has a TTL, so memory stays bounded anyway.
+    command: ["redis-server", "--maxmemory-policy", "noeviction", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ---------- URL shortener (built straight from its GitHub repo) ----------
+  shortener:
+    build: https://github.com/magnus-007/url-shortener.git#main
+    # no "ports": only reachable from inside this network, i.e. through the gateway
+    environment:
+      DB_URL: jdbc:postgresql://shortener-db:5432/shortener
+      DB_USER: shortener
+      DB_PASSWORD: shortener
+      REDIS_HOST: shortener-redis
+      REDIS_PORT: 6379
+      APP_BASE_URL: http://localhost:8080                  # short links point at the gateway
+      SERVER_FORWARD_HEADERS_STRATEGY: framework           # trust X-Forwarded-* from the gateway (Swagger URLs)
+    depends_on:
+      shortener-db: { condition: service_healthy }
+      shortener-redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 3s
+      start_period: 30s
+      retries: 5
+
+  shortener-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: shortener
+      POSTGRES_USER: shortener
+      POSTGRES_PASSWORD: shortener
+    volumes:
+      - shortener-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shortener -d shortener"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  shortener-redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  gateway-pgdata:
+  shortener-pgdata:
