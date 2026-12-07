@@ -172,6 +172,8 @@ Client sends:                         Shortener receives:
   (nothing)                       →     X-User-Email: me@example.com
 ```
 
+The shortener uses `X-User-Id` to record who created each link. Only that user can read the link's details, see its stats, or delete it; anyone else gets `403 NOT_OWNER`.
+
 Stripping client-sent `X-User-*` headers is essential. Without it, anyone could send `X-User-Id: <victim>` and be treated as that user. The shortener can trust these headers only because it is unreachable except through the gateway: in `docker-compose.yml` it publishes no port.
 
 ## Error format
@@ -258,7 +260,6 @@ mvn test
 
 ## Known limits and next steps
 
-- **Link ownership isn't enforced yet.** Any logged-in user can delete or read stats for any link. The gateway already sends `X-User-Id`. The next step is in the shortener: store the owner on create, and return 403 on delete and stats for anyone else.
 - **No refresh tokens or logout.** A token stays valid until it expires (1 hour). Revoking tokens early needs either short-lived access tokens plus refresh tokens, or a Redis denylist of token ids.
 - **HS256 shared secret.** That's fine while only the gateway verifies tokens. If other services need to verify them too, switch to RS256 so they only hold the public key.
 - **Client IP behind a load balancer.** IP rules use the TCP peer address. Behind a proxy, set `server.forward-headers-strategy=native`, but only if the proxy overwrites `X-Forwarded-For`; otherwise clients could fake their IP.
